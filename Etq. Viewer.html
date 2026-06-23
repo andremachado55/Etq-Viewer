@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>ETQ. Viewer</title>
+<style>
+  :root{
+    --bg:#0f1115;--panel:#171a21;--panel2:#1d212a;
+    --border:#2a2f3a;--text:#e6e8eb;--muted:#8b93a3;
+    --accent:#4fd1c5;--warn:#e0b341;--ok:#5fd97a;
+    --mono:"JetBrains Mono","Fira Code","Courier New",monospace;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;height:100vh;display:flex;flex-direction:column;}
+  header{padding:12px 20px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+  header h1{font-size:16px;margin:0;font-weight:600;}
+  header .sub{color:var(--muted);font-size:12.5px;}
+  .layout{flex:1;display:grid;grid-template-columns:440px 1fr;min-height:0;}
+  @media(max-width:900px){.layout{grid-template-columns:1fr;}}
+  .col{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);}
+  .col:last-child{border-right:none;}
+  .pad{padding:14px;}
+  textarea{flex:1;width:100%;resize:none;background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:12px;font-family:var(--mono);font-size:12.5px;line-height:1.5;min-height:260px;}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--panel);}
+  .controls label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;}
+  select,input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;width:70px;}
+  select{width:auto;}
+  input[type=range]{accent-color:var(--accent);}
+  button{background:var(--accent);color:#06201d;border:none;border-radius:6px;padding:8px 14px;font-weight:600;font-size:13px;cursor:pointer;}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--border);}
+  button:hover{filter:brightness(1.08);}
+  .badge{font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600;background:var(--panel2);border:1px solid var(--border);color:var(--accent);}
+  .preview-area{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:24px;align-items:flex-start;}
+  .label-card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:14px;}
+  .label-card h3{margin:0 0 8px;font-size:13px;color:var(--accent);font-weight:600;}
+  .label-card .meta{font-size:11.5px;color:var(--muted);margin-bottom:10px;}
+  canvas{background:#fff;border-radius:2px;display:block;box-shadow:0 0 0 1px rgba(255,255,255,.08);}
+  .log{overflow:auto;padding:8px 14px;font-family:var(--mono);font-size:11px;max-height:160px;border-top:1px solid var(--border);}
+  .log .row{display:flex;gap:8px;padding:2px 0;border-bottom:1px dashed rgba(255,255,255,.04);}
+  .dot{width:7px;height:7px;border-radius:50%;margin-top:4px;flex-shrink:0;}
+  .dot.ok{background:var(--ok);}.dot.warn{background:var(--warn);}
+  .log .cmd{color:var(--text);white-space:pre-wrap;word-break:break-all;}
+  .log .info{color:var(--muted);}
+  .section-title{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:8px 14px 0;}
+</style>
+</head>
+<body>
+<header>
+  <h1>ETQ. Viewer</h1>
+  <span class="sub">Visualizador de etiquetas - não envia nada pra impressora.</span>
+</header>
+
+<div class="layout">
+  <div class="col">
+    <div class="section-title">Código da etiqueta</div>
+    <div class="pad" style="flex:1;display:flex;min-height:0;">
+      <textarea id="code" spellcheck="false"></textarea>
+    </div>
+    <div class="controls">
+      <label>Linguagem
+        <select id="lang">
+          <option value="auto">Auto-detectar</option>
+          <option value="dpl">DPL/PPLA (Argox)</option>
+          <option value="pplb">PPLB (Argox)</option>
+          <option value="zpl">ZPL (Zebra, Elgin)</option>
+        </select>
+      </label>
+      <span class="badge" id="detectedBadge" style="display:none"></span>
+    </div>
+    <div class="controls">
+      <label>Zoom
+        <input type="range" id="zoom" min="2" max="14" step="0.5" value="6" style="width:220px">
+      </label>
+    </div>
+    <div class="controls">
+      <label>Largura (mm)
+        <input type="number" id="wOverride" placeholder="auto">
+      </label>
+      <label>Altura (mm)
+        <input type="number" id="hOverride" placeholder="auto">
+      </label>
+    </div>
+    <div class="controls">
+      <button id="renderBtn">Renderizar</button>
+      <button class="ghost" id="clearBtn">Limpar</button>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="preview-area" id="preview"></div>
+    <div class="section-title" style="padding:8px 14px 4px;">Log de interpretação</div>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<script>
+// Constants
+const DOTS_PER_MM = 8;
+
+// DPL: font heights in mm at multiplier 1
+const DPL_FONT_H = {'0':2.0,'1':2.3,'2':2.6,'3':3.0,'4':3.5,'5':4.2,'6':5.0,'7':6.0,'8':7.5,'9':3.5};
+
+// PPLB: font heights in mm at multiplier 1
+const PPLB_FONT_H = {1:1.0, 2:2.0, 3:2.5, 4:3.0, 5:6.0};
+
+// DPL wide/narrow bar multiplier table: 1-9 = 1-9 dots; A-O = 10-24 dots
+function multVal(ch) {
+  if (/[1-9]/.test(ch)) return parseInt(ch, 10);
+  if (/[A-O]/i.test(ch)) return 10 + (ch.toUpperCase().charCodeAt(0) - 65);
+  return 1;
+}
+
+// Remove control chars DPL files sometimes have (SOH/STX etc.)
+function stripCtrl(s) {
+  return s.replace(/^[\x00-\x1F\x7F\uFFFD\u2588□~]+/, '').replace(/[\x00-\x1F\x7F\uFFFD]+$/, '');
+}
+
+// Auto-detect language
+function detectLang(text) {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  for (const line of lines.slice(0, 25)) {
+    if (line.startsWith('^')) return 'zpl';
+    if (line === 'N' || line === 'rN') return 'pplb';
+    if (/^[Aa]\d+,\d+,\d+,\d+,\d+,\d+,[NRnr]/.test(line)) return 'pplb';
+    if (/^[Bb]\d+,\d+,\d+,[^,]+,\d+,\d+,\d+,[BbNn]/.test(line)) return 'pplb';
+    if (/^[1-4][0-9A-Za-z]\d{13}/.test(line)) return 'dpl';
+  }
+  if (lines.includes('L')) return 'dpl';
+  return 'dpl';
+}
+
+// DPL Parser
+// coordSystem: 'bottom-left'  →  xMM from left, yMM from BOTTOM
+function parseDPL(text) {
+  const lines = text.split(/\r?\n/);
+  const labels = [], log = [];
+  let metric = false, colOff = 0, rowOff = 0, cur = null;
+
+  const rawToMM = v => metric ? v / 10 : (v / 100) * 25.4;
+  const ensureCur = () => { if (!cur) cur = {elements:[], widthMM:0, heightMM:0, coordSystem:'bottom-left'}; };
+  const pushCur  = () => { if (cur) { labels.push(cur); cur = null; } };
+
+  for (const raw0 of lines) {
+    const line = stripCtrl(raw0).trim();
+    if (!line) continue;
+
+    // Data record: 15-byte header + data
+    if (/^[1-4]/.test(line) && line.length >= 15) {
+      ensureCur();
+      const a=line[0], b=line[1], c=line[2], d=line[3];
+      const eee=line.substr(4,3), ffff=line.substr(7,4), gggg=line.substr(11,4);
+      const rest=line.substr(15);
+      if (!/^\d{3}$/.test(eee)||!/^\d{4}$/.test(ffff)||!/^\d{4}$/.test(gggg)) {
+        log.push({status:'warn',cmd:line.slice(0,30),info:'Cabeçalho inválido — ignorado'}); continue;
+      }
+      const rot=(parseInt(a)-1)*90;
+      const rowMM=rawToMM(parseInt(ffff)+rowOff), colMM=rawToMM(parseInt(gggg)+colOff);
+      const wMul=multVal(c), hMul=multVal(d);
+
+      if (/[0-9]/.test(b)) {
+        const fh=DPL_FONT_H[b]||2.5;
+        cur.elements.push({type:'text', xMM:colMM, yMM:rowMM, rot, wMul, hMul, fontSizeMM:fh*hMul, text:rest});
+        log.push({status:'ok',cmd:line.slice(0,50),info:`Texto "${rest.slice(0,30)}" — fonte ${b}, row ${ffff}, col ${gggg}`});
+      } else if (/[A-Za-z]/.test(b)) {
+        const heightMM=rawToMM(parseInt(eee));
+        const narrowMM=multVal(d)*(metric?0.1:0.125), wideMM=multVal(c)*(metric?0.1:0.125);
+        cur.elements.push({type:'barcode', xMM:colMM, yMM:rowMM, rot, narrowMM, wideMM, heightMM, humanReadable:/[A-Z]/.test(b), data:rest, symbol:b});
+        log.push({status:'ok',cmd:line.slice(0,50),info:`Barcode ${b} "${rest.slice(0,20)}", row ${ffff}, col ${gggg}`});
+      } else if (b==='X') {
+        cur.elements.push({type:'graphic', xMM:colMM, yMM:rowMM, spec:rest});
+        log.push({status:'warn',cmd:line.slice(0,30),info:'Gráfico — preview parcial'});
+      } else if (b==='Y') {
+        log.push({status:'warn',cmd:line.slice(0,30),info:`Imagem "${rest}" — não disponível no preview`});
+      } else {
+        log.push({status:'warn',cmd:line.slice(0,30),info:'Campo b não reconhecido'});
+      }
+      continue;
+    }
+
+    if (line==='L') { pushCur(); cur={elements:[],widthMM:0,heightMM:0,coordSystem:'bottom-left'}; metric=false; colOff=rowOff=0; log.push({status:'ok',cmd:'L',info:'Novo formato'}); continue; }
+    if (line==='E'||line==='X') { ensureCur(); pushCur(); log.push({status:'ok',cmd:line,info:'Fim'}); continue; }
+    if (line==='m') { metric=true;  log.push({status:'ok',cmd:'m',info:'Modo métrico'}); continue; }
+    if (line==='n') { metric=false; log.push({status:'ok',cmd:'n',info:'Modo polegadas'}); continue; }
+
+    let m;
+    if (m=line.match(/^C(\d{4})$/)) { colOff=parseInt(m[1]); log.push({status:'ok',cmd:line,info:`Offset coluna=${m[1]}`}); continue; }
+    if (m=line.match(/^R(\d{4})$/)) { rowOff=parseInt(m[1]); log.push({status:'ok',cmd:line,info:`Offset linha=${m[1]}`}); continue; }
+    if (m=line.match(/^Q(\d{4})$/)) { log.push({status:'ok',cmd:line,info:`Qtd=${m[1]}`}); continue; }
+    if (/^(H\d|D\d|K|e$|r$)/.test(line)) { log.push({status:'ok',cmd:line.slice(0,15),info:'Config — ignorado no preview'}); continue; }
+    log.push({status:'warn',cmd:line.slice(0,30),info:'Não reconhecido (ignorado)'});
+  }
+  if (cur) pushCur();
+  return {labels, log};
+}
+
+// PPLB Parser
+// coordSystem: 'top-left'  →  xMM, yMM from TOP-LEFT corner
+function parsePPLB(text) {
+  const lines = text.split(/\r?\n/);
+  const labels = [], log = [];
+  let cur = null, gW = 0, gH = 0;
+
+  const ensureCur = () => { if (!cur) cur = {elements:[], widthMM:gW, heightMM:gH, coordSystem:'top-left'}; };
+  const pushCur  = () => { if (cur) { labels.push(cur); cur = null; } };
+
+  for (const raw of lines) {
+    const line = raw.trim().replace(/\t+/g,' ');
+    if (!line || line.startsWith(';')) continue;
+
+    let m;
+    if (line==='N') { pushCur(); cur={elements:[],widthMM:gW,heightMM:gH,coordSystem:'top-left'}; log.push({status:'ok',cmd:'N',info:'Novo buffer'}); continue; }
+    if (/^r[A-Z]?$/.test(line)||line==='rN') { log.push({status:'ok',cmd:line,info:'Reset/sensor — ignorado'}); continue; }
+    if (m=line.match(/^q(\d+)/i))  { gW=parseInt(m[1])/DOTS_PER_MM; if(cur)cur.widthMM=gW;  log.push({status:'ok',cmd:line,info:`Largura=${gW.toFixed(1)}mm`}); continue; }
+    if (m=line.match(/^Q(\d+),(\d+)/)) { gH=parseInt(m[1])/DOTS_PER_MM; if(cur)cur.heightMM=gH; log.push({status:'ok',cmd:line,info:`Altura=${gH.toFixed(1)}mm`}); continue; }
+    if (m=line.match(/^P(\d+)/)) { pushCur(); log.push({status:'ok',cmd:line,info:`Imprimir ${m[1]} cópia(s)`}); continue; }
+    if (/^[SD]\d|^Z[TB]$/.test(line)) { log.push({status:'ok',cmd:line,info:'Config — ignorado'}); continue; }
+
+    ensureCur();
+
+    // A x,y,rot,font,hmul,vmul,rev,"text"
+    m = line.match(/^[Aa](\d+),(\d+),(\d+),(\d+),(\d+),(\d+),([NRnr]),"(.*?)"/) ||
+        line.match(/^[Aa](\d+),(\d+),(\d+),(\d+),(\d+),(\d+),([NRnr]),(.*)/);
+    if (m) {
+      const [,x,y,rot,font,hmul,vmul,rev,text] = m;
+      const fh = PPLB_FONT_H[parseInt(font)] || 2.5;
+      cur.elements.push({type:'text', xMM:parseInt(x)/DOTS_PER_MM, yMM:parseInt(y)/DOTS_PER_MM,
+        rot:parseInt(rot)*90, wMul:parseInt(hmul), hMul:parseInt(vmul),
+        fontSizeMM:fh*parseInt(vmul), reverse:rev.toUpperCase()==='R', text:text||''});
+      log.push({status:'ok',cmd:line.slice(0,50),info:`Texto "${(text||'').slice(0,30)}" em (${x},${y})px, fonte ${font}`});
+      continue;
+    }
+
+    // B x,y,rot,type,narrow,wide,height,hr,"data"
+    m = line.match(/^[Bb](\d+),(\d+),(\d+),([^,]+),(\d+),(\d+),(\d+),([BbNn]),"(.*?)"/) ||
+        line.match(/^[Bb](\d+),(\d+),(\d+),([^,]+),(\d+),(\d+),(\d+),([BbNn]),(.*)/);
+    if (m) {
+      const [,x,y,rot,btype,narrow,wide,height,hr,data] = m;
+      cur.elements.push({type:'barcode', xMM:parseInt(x)/DOTS_PER_MM, yMM:parseInt(y)/DOTS_PER_MM,
+        rot:parseInt(rot)*90, symbol:btype,
+        narrowMM:parseInt(narrow)/DOTS_PER_MM, wideMM:parseInt(wide)/DOTS_PER_MM,
+        heightMM:parseInt(height)/DOTS_PER_MM, humanReadable:hr.toUpperCase()==='B', data:data||''});
+      log.push({status:'ok',cmd:line.slice(0,50),info:`Barcode ${btype} "${(data||'').slice(0,20)}" em (${x},${y})`});
+      continue;
+    }
+
+    log.push({status:'warn',cmd:line.slice(0,40),info:'Não reconhecido (ignorado)'});
+  }
+  if (cur) pushCur();
+  return {labels, log};
+}
+
+// ZPL Parser
+// coordSystem: 'top-left'  →  xMM, yMM from TOP-LEFT corner
+function parseZPL(text) {
+  const log = [], labels = [];
+  let cur=null, curX=0, curY=0;
+  let curFontH=20, curFontXScale=0.88; // CG Triumvirate ≈ 88% de Arial para mesma altura
+  let curBarNarrow=2, curBarRatio=3.0, curBarH=40;
+  let pendingBar=null;
+
+  const ensureCur = () => { if (!cur) cur={elements:[],widthMM:0,heightMM:0,coordSystem:'top-left'}; };
+  const pushCur  = () => { if (cur) { labels.push(cur); cur=null; } };
+
+  // Tokenize by ^ (ZPL command delimiter)
+  const tokens = text.replace(/\r?\n/g,' ').split('^').map(t=>t.trim()).filter(Boolean);
+
+  for (const tok of tokens) {
+    const cmd = tok.substr(0,2).toUpperCase();
+    const params = tok.substr(2).trim();
+
+    if (cmd==='XA') { pushCur(); cur={elements:[],widthMM:0,heightMM:0,coordSystem:'top-left'}; log.push({status:'ok',cmd:'^XA',info:'Início de etiqueta'}); continue; }
+    if (cmd==='XZ') { pushCur(); log.push({status:'ok',cmd:'^XZ',info:'Fim de etiqueta'}); continue; }
+
+    ensureCur();
+
+    if (cmd==='FO'||cmd==='FT') {
+      const p=params.split(','); curX=parseInt(p[0])||0; curY=parseInt(p[1])||0;
+      log.push({status:'ok',cmd:`^${cmd}${params.slice(0,20)}`,info:`Origem: x=${curX}, y=${curY}`}); continue;
+    }
+
+    if (cmd==='FD') {
+      const text = params.replace(/FS\s*$/i,'').trim();
+      if (pendingBar) {
+        pendingBar.data=text; cur.elements.push(pendingBar);
+        log.push({status:'ok',cmd:'^FD',info:`Barcode "${text.slice(0,20)}" em (${(curX/DOTS_PER_MM).toFixed(1)},${(curY/DOTS_PER_MM).toFixed(1)})mm`});
+        pendingBar=null;
+      } else if (text) {
+        cur.elements.push({type:'text', xMM:curX/DOTS_PER_MM, yMM:curY/DOTS_PER_MM,
+          rot:0, wMul:1, hMul:1, xScale:curFontXScale, fontSizeMM:curFontH/DOTS_PER_MM, text});
+        log.push({status:'ok',cmd:'^FD',info:`Texto "${text.slice(0,30)}" em (${(curX/DOTS_PER_MM).toFixed(1)},${(curY/DOTS_PER_MM).toFixed(1)})mm`});
+      }
+      continue;
+    }
+
+    if (cmd==='FS') { continue; }
+
+    if (cmd==='BY') {
+      const p=params.split(','); curBarNarrow=parseInt(p[0])||2; curBarRatio=parseFloat(p[1])||3.0; curBarH=parseInt(p[2])||40;
+      log.push({status:'ok',cmd:`^BY${params.slice(0,20)}`,info:`Barcode: narrow=${curBarNarrow}, ratio=${curBarRatio}, h=${curBarH}`}); continue;
+    }
+
+    if (cmd==='LL') { const h=parseInt(params)||0; if(cur)cur.heightMM=h/DOTS_PER_MM; log.push({status:'ok',cmd:`^LL${params}`,info:`Comprimento=${(h/DOTS_PER_MM).toFixed(1)}mm`}); continue; }
+    if (cmd==='PW') { const w=parseInt(params)||0; if(cur)cur.widthMM=w/DOTS_PER_MM; log.push({status:'ok',cmd:`^PW${params}`,info:`Largura=${(w/DOTS_PER_MM).toFixed(1)}mm`}); continue; }
+    if (cmd==='PQ') { log.push({status:'ok',cmd:`^PQ${params.slice(0,10)}`,info:`Qtd: ${params.split(',')[0]}`}); continue; }
+    if (/^(CF|LH|MN|MM|MD|MP|CI|FW|IS)$/.test(cmd)) { log.push({status:'ok',cmd:`^${cmd}${params.slice(0,10)}`,info:'Config — ignorado'}); continue; }
+
+    if (cmd==='GB') {
+      const p=params.split(','); const ww=parseInt(p[0])||10, hh=parseInt(p[1])||10, th=parseInt(p[2])||1;
+      cur.elements.push({type:'box', xMM:curX/DOTS_PER_MM, yMM:curY/DOTS_PER_MM, wMM:ww/DOTS_PER_MM, hMM:hh/DOTS_PER_MM, thickMM:th/DOTS_PER_MM});
+      log.push({status:'ok',cmd:`^GB${params.slice(0,20)}`,info:`Caixa ${ww}x${hh} dots`}); continue;
+    }
+
+    // Font: ^A0N,h,w  or  ^A2N,h  etc.
+    if (cmd[0]==='A' && /[0-9A-Z]/.test(cmd[1])) {
+      const fm = tok.match(/^A([0-9A-Z])([NRIB]?),?(\d*),?(\d*)/i);
+      if (fm) {
+        curFontH = parseInt(fm[3]) || 20;
+        const curFontW = parseInt(fm[4]) || 0;
+        // CG Triumvirate é ~12% mais estreita que Arial. Além disso, se ^A especifica w,
+        // aplicamos a proporção w/h (ex.: ^A0N,30,20 = fonte mais condensada que 30x30).
+        // Quando w=0 (não especificado), usamos proporção natural (ratio 1.0) × correção 0.88.
+        const ratio = curFontW > 0 ? curFontW / curFontH : 1.0;
+        curFontXScale = ratio * 0.88;
+        log.push({status:'ok',cmd:`^A${tok.substr(1,12)}`,info:`Fonte ${fm[1]}, h=${curFontH}${curFontW?', w='+curFontW:''}, xScale=${curFontXScale.toFixed(2)}`});
+      }
+      continue;
+    }
+
+    // Barcode: ^B3, ^BC, ^BE, ^BQ, ^BX, ^B2 ...
+    if (cmd[0]==='B' && /[0-9A-Z]/.test(cmd[1])) {
+      const p=params.split(','); const bh=parseInt(p[2])||curBarH; const hr=(p[3]||'Y').toUpperCase()!=='N';
+      pendingBar={type:'barcode', xMM:curX/DOTS_PER_MM, yMM:curY/DOTS_PER_MM, rot:0, symbol:cmd,
+        narrowMM:curBarNarrow/DOTS_PER_MM, wideMM:(curBarNarrow*curBarRatio)/DOTS_PER_MM,
+        heightMM:bh/DOTS_PER_MM, humanReadable:hr, data:''};
+      log.push({status:'ok',cmd:`^${cmd}${params.slice(0,20)}`,info:`Barcode ${cmd}, h=${bh} dots`}); continue;
+    }
+
+    log.push({status:'warn',cmd:`^${tok.slice(0,8)}`,info:'Cmd não reconhecido (ignorado)'});
+  }
+  if (cur) pushCur();
+  return {labels, log};
+}
+
+// Rendering
+
+// Code 128B — tabela oficial de padrões (6 dígitos = bar,space,bar,space,bar,space widths)
+// Índices 0-102: dados; 103=StartA; 104=StartB; 105=StartC; 106=Stop (7 elements)
+const C128P = [
+  '212222','222122','222221','121223','121322','131222','122213','122312','132212','221213',
+  '221312','231212','112232','122132','122231','113222','123122','123221','223211','221132',
+  '221231','213212','223112','312131','311222','321122','321221','312212','322211','322112',
+  '212123','212321','232121','111323','131123','131321','112313','132113','132311','211313',
+  '231113','231311','112133','112331','132131','113123','113321','133121','313121','211331',
+  '231131','213113','213311','213131','311123','311321','331121','312113','312311','332111',
+  '314111','221411','431111','111224','111422','121124','121421','141122','141221','112214',
+  '112412','122114','122411','142112','142211','241211','221114','413111','241112','134111',
+  '111242','121142','121241','114212','124112','124211','411212','421112','421211','212141',
+  '214121','412121','111143','111341','131141','114113','114311','411113','411311','113141',
+  '114131','311141','411131', // 100,101,102: Code C, Code B, FNC4
+  '211412','211214','211232', // 103=StartA, 104=StartB, 105=StartC
+  '2331112'                   // 106=Stop (7 elementos, 13 módulos)
+];
+
+function encodeCode128(data) {
+  // Codifica em Code 128B (ASCII 32-127)
+  const indices = [];
+  for (let i = 0; i < data.length; i++) {
+    const c = data.charCodeAt(i);
+    indices.push(c >= 32 && c <= 127 ? c - 32 : 0);
+  }
+  if (!indices.length) return '';
+  // Dígito de verificação: StartB(104) + Σ(posição × valor) mod 103
+  let check = 104;
+  for (let i = 0; i < indices.length; i++) check += (i + 1) * indices[i];
+  check %= 103;
+  return [C128P[104], ...indices.map(i => C128P[i]), C128P[check], C128P[106]].join('');
+}
+
+// Desenha barcode Code 128 real — retorna largura total em px
+function drawBarcode128(ctx, data, modulePx, hPx) {
+  const pattern = encodeCode128(data);
+  if (!pattern) return 0;
+  let x = 0, isBar = true;
+  for (let i = 0; i < pattern.length; i++) {
+    const w = parseInt(pattern[i]) * modulePx;
+    if (isBar) { ctx.fillStyle = '#111'; ctx.fillRect(x, 0, Math.max(w, 1), hPx); }
+    x += w;
+    isBar = !isBar;
+  }
+  return x;
+}
+
+function computeBounds(label) {
+  let maxX=10, maxY=10;
+  for (const el of label.elements) {
+    if (el.type==='text') {
+      // Arial ~55% da altura por char em média (proporcional)
+      const approxW=(el.text||'').length*(el.fontSizeMM||2.5)*0.55*(el.wMul||1);
+      maxX=Math.max(maxX, el.xMM+approxW);
+      maxY=Math.max(maxY, el.yMM+(el.fontSizeMM||2.5)+2);
+    } else if (el.type==='barcode') {
+      const approxW=(el.data||'').length*1.5*(el.wMul||1);
+      maxX=Math.max(maxX, el.xMM+approxW);
+      maxY=Math.max(maxY, el.yMM+(el.heightMM||10)+7);
+    } else if (el.type==='box') {
+      maxX=Math.max(maxX, el.xMM+(el.wMM||10));
+      maxY=Math.max(maxY, el.yMM+(el.hMM||10));
+    }
+  }
+  return {wMM:maxX+5, hMM:maxY+5};
+}
+
+function drawLabel(label, canvas, pxPerMM) {
+  const ctx=canvas.getContext('2d');
+  const W=canvas.width, H=canvas.height;
+  const BL=label.coordSystem==='bottom-left';
+
+  ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='#ccc'; ctx.setLineDash([4,3]); ctx.strokeRect(1,1,W-2,H-2); ctx.setLineDash([]);
+
+  for (const el of label.elements) {
+    const pxL = el.xMM * pxPerMM;
+    // BL (DPL): y from bottom → canvas_y = H - y*pxPerMM
+    // TL (PPLB/ZPL): y from top → canvas_y = y*pxPerMM
+    const pxT = BL ? (H - el.yMM*pxPerMM) : (el.yMM*pxPerMM);
+
+    if (el.type==='text') {
+      if (!el.text) continue;
+      const hPx=Math.max((el.fontSizeMM||2.5)*pxPerMM, 8);
+      // CG Triumvirate (fonte real ZPL/PPLB) é proporcional, estilo Helvetica/Arial.
+      // Usar Arial é muito mais próximo do resultado real do que Courier New (monospace).
+      // Para DPL usamos também Arial pois as fontes bitmap internas são sans-serif.
+      const fontFace = 'Arial,Helvetica,sans-serif';
+      ctx.save();
+      ctx.translate(pxL, pxT);
+      if (el.rot) ctx.rotate(el.rot*Math.PI/180);
+      // xScale: ZPL fornece el.xScale (correção CG Triumvirate + proporção w/h)
+      // DPL/PPLB usam el.wMul como multiplicador de largura
+      const xScale = el.xScale != null ? el.xScale : (el.wMul || 1);
+      if (Math.abs(xScale - 1.0) > 0.01) ctx.scale(xScale, 1);
+      ctx.font=`${hPx}px ${fontFace}`;
+      ctx.textBaseline = BL ? 'alphabetic' : 'top';
+      if (el.reverse) {
+        ctx.fillStyle='#111';
+        const w=ctx.measureText(el.text).width;
+        ctx.fillRect(-2,-1,w+4,hPx+2);
+        ctx.fillStyle='#fff';
+      } else {
+        ctx.fillStyle='#111';
+      }
+      ctx.fillText(el.text, 0, 0);
+      ctx.restore();
+
+    } else if (el.type==='barcode') {
+      const hPx=Math.max((el.heightMM||10)*pxPerMM, 8);
+      // modulePx = largura de 1 módulo (narrow). Code 128 usa 1-4 módulos por elemento.
+      const modulePx=Math.max((el.narrowMM||0.25)*pxPerMM, 1);
+      const txtH=el.humanReadable ? Math.max(3*pxPerMM, 8) : 0;
+
+      if (BL) {
+        // DPL: pxT = yMM da borda inferior. Texto na base, barras sobem.
+        ctx.save(); ctx.translate(pxL, pxT-txtH-hPx);
+        const totW=drawBarcode128(ctx, el.data||'', modulePx, hPx);
+        ctx.restore();
+        if (el.humanReadable && el.data) {
+          ctx.save(); ctx.font=`${Math.max(3*pxPerMM,8)}px Arial,sans-serif`;
+          ctx.fillStyle='#111'; ctx.textAlign='center'; ctx.textBaseline='bottom';
+          ctx.fillText(el.data, pxL+totW/2, pxT);
+          ctx.restore();
+        }
+      } else {
+        // PPLB/ZPL: pxT = topo do barcode. Barras descem, texto abaixo.
+        ctx.save(); ctx.translate(pxL, pxT);
+        const totW=drawBarcode128(ctx, el.data||'', modulePx, hPx);
+        ctx.restore();
+        if (el.humanReadable && el.data) {
+          ctx.save(); ctx.font=`${Math.max(3*pxPerMM,8)}px Arial,sans-serif`;
+          ctx.fillStyle='#111'; ctx.textAlign='center'; ctx.textBaseline='top';
+          ctx.fillText(el.data, pxL+totW/2, pxT+hPx+2);
+          ctx.restore();
+        }
+      }
+
+    } else if (el.type==='box') {
+      const ww=(el.wMM||10)*pxPerMM, hh=(el.hMM||10)*pxPerMM;
+      const th=Math.max((el.thickMM||0.3)*pxPerMM, 1);
+      const boxTop = BL ? pxT-hh : pxT;
+      ctx.save(); ctx.strokeStyle='#111'; ctx.lineWidth=th;
+      ctx.strokeRect(pxL+th/2, boxTop+th/2, ww-th, hh-th);
+      ctx.restore();
+
+    } else if (el.type==='graphic') {
+      ctx.save(); ctx.strokeStyle='#e0b341'; ctx.setLineDash([3,2]);
+      ctx.strokeRect(pxL, pxT-20, 60, 20);
+      ctx.fillStyle='#e0b341'; ctx.font='9px Arial,sans-serif';
+      ctx.fillText('gráf:'+( el.spec||'').slice(0,20), pxL+2, pxT-6);
+      ctx.restore();
+    }
+  }
+}
+
+function renderLabel(label, index, pxPerMM, wOverride, hOverride) {
+  const bounds=computeBounds(label);
+  const wMM=wOverride||label.widthMM||bounds.wMM;
+  const hMM=hOverride||label.heightMM||bounds.hMM;
+  const wPx=Math.max(60, wMM*pxPerMM);
+  const hPx=Math.max(40, hMM*pxPerMM);
+
+  const wrap=document.createElement('div'); wrap.className='label-card';
+  const h3=document.createElement('h3'); h3.textContent=`Etiqueta ${index+1}`; wrap.appendChild(h3);
+  const meta=document.createElement('div'); meta.className='meta';
+  meta.textContent=`~${wMM.toFixed(1)}×${hMM.toFixed(1)} mm · ${label.elements.length} campo(s)`;
+  wrap.appendChild(meta);
+  const canvas=document.createElement('canvas'); canvas.width=wPx; canvas.height=hPx;
+  wrap.appendChild(canvas);
+  drawLabel(label, canvas, pxPerMM);
+  return wrap;
+}
+
+// UI
+const LANG_LABELS={dpl:'DPL/PPLA (Argox)', pplb:'PPLB (Argox)', zpl:'ZPL (Zebra, Elgin)'};
+
+function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function renderLog(log) {
+  const el=document.getElementById('log'); el.innerHTML='';
+  for (const e of log) {
+    const row=document.createElement('div'); row.className='row';
+    row.innerHTML=`<span class="dot ${e.status}"></span><div><div class="cmd">${esc(e.cmd)}</div><div class="info">${esc(e.info)}</div></div>`;
+    el.appendChild(row);
+  }
+}
+
+function doRender() {
+  const code=document.getElementById('code').value;
+  const sel=document.getElementById('lang').value;
+  const lang=sel==='auto' ? detectLang(code) : sel;
+  const pxPerMM=parseFloat(document.getElementById('zoom').value);
+  const wOverride=parseFloat(document.getElementById('wOverride').value)||0;
+  const hOverride=parseFloat(document.getElementById('hOverride').value)||0;
+  const badge=document.getElementById('detectedBadge');
+
+  if (sel==='auto') { badge.style.display=''; badge.textContent='Detectado: '+(LANG_LABELS[lang]||lang); }
+  else badge.style.display='none';
+
+  const parsed = lang==='pplb' ? parsePPLB(code) : lang==='zpl' ? parseZPL(code) : parseDPL(code);
+
+  const preview=document.getElementById('preview'); preview.innerHTML='';
+  if (!parsed.labels.length) {
+    preview.innerHTML='<div style="color:var(--muted);padding:20px;">Nenhuma etiqueta encontrada. Verifique o código ou selecione a linguagem manualmente.</div>';
+  } else {
+    parsed.labels.forEach((label,i)=>preview.appendChild(renderLabel(label,i,pxPerMM,wOverride,hOverride)));
+  }
+  renderLog(parsed.log);
+}
+
+['renderBtn','clearBtn','lang'].forEach(id=>{
+  const el=document.getElementById(id);
+  if (id==='clearBtn') el.onclick=()=>{ document.getElementById('code').value=''; document.getElementById('preview').innerHTML=''; document.getElementById('log').innerHTML=''; document.getElementById('detectedBadge').style.display='none'; };
+  else el.addEventListener(id==='lang'?'change':'click', doRender);
+});
+['zoom','wOverride','hOverride'].forEach(id=>document.getElementById(id).addEventListener('input',doRender));
+
+// Seed with DPL example
+document.getElementById('code').value=`m\ne\nK1504\nL\nC0001\nH12D11\nm\n121100001850075OP:\n121100001850200000003\n121100004150200\n121100003650075Produto:\n121100003650200100259/1-BOB ACOUGUE 30 CM AD GEGEGEGEGEGEGEGE\n121100001750550Data Fab.:\n12110000175073018/06/2026,08:45\n121100004600550Pedido:\n121100004600730\n121100000800550Peso Tara:\n121100000800730\n121100002350075Recurso:\n1211000023502000102\n121100002250550Operador:\n121100002250730ANDRE LUIZ RIBE\n121100001250550Peso Bruto:\n121100001250730200,000\n121100004600150MB EMBALAGENS\n121100004150075Cliente:\n121100003250075GEGEGEG (30XX0,002)\n121100002850075Etapa:\n121100002850200EXTRUSAO\n121100002750550Quantidade:\n121100002750730200,000 MT\n1E221250015007550000000001\n121100000350550Peso Liq.:\n121100000350730200,000\n121100000300950\nQ0001\nE\n`;
+doRender();
+</script>
+</body>
+</html>
