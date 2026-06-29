@@ -394,8 +394,8 @@ function computeBounds(label) {
   let maxX=10, maxY=10;
   for (const el of label.elements) {
     if (el.type==='text') {
-      // Arial ~55% da altura por char (proporcional, ZPL); Courier New mono ~62% (DPL/PPLB)
-      const charFactor = el.xScale != null ? 0.55 : 0.62;
+      // Arial ~55% da altura por char (proporcional, ZPL); Courier mono comprimido ~48% (DPL/PPLB)
+      const charFactor = el.xScale != null ? 0.55 : 0.48;
       const approxW=(el.text||'').length*(el.fontSizeMM||2.5)*charFactor*(el.wMul||1);
       maxX=Math.max(maxX, el.xMM+approxW);
       maxY=Math.max(maxY, el.yMM+(el.fontSizeMM||2.5)+2);
@@ -435,15 +435,18 @@ function drawLabel(label, canvas, pxPerMM) {
       const isProportional = el.xScale != null;
       const fontFace = isProportional ? 'Arial,Helvetica,sans-serif' : '"Consolas","Courier New",monospace';
       const fontWeight = isProportional ? 'normal' : '700';
+      // Consolas é mais "larga" por caractere que o bitmap real da impressora térmica,
+      // então comprimimos horizontalmente pra aproximar do espaçamento real (igual à
+      // correção 0.88 que já existe pra CG Triumvirate/ZPL, só que mais forte aqui).
+      const monoXCorrection = 0.78;
       ctx.save();
       ctx.translate(pxL, pxT);
       if (el.rot) ctx.rotate(el.rot*Math.PI/180);
       // xScale: ZPL fornece el.xScale (correção CG Triumvirate + proporção w/h)
       // DPL/PPLB usam el.wMul como multiplicador de largura
-      const xScale = el.xScale != null ? el.xScale : (el.wMul || 1);
+      const xScale = (el.xScale != null ? el.xScale : (el.wMul || 1)) * (isProportional ? 1 : monoXCorrection);
       if (Math.abs(xScale - 1.0) > 0.01) ctx.scale(xScale, 1);
       ctx.font=`${fontWeight} ${hPx}px ${fontFace}`;
-      if (!isProportional) ctx.letterSpacing = '0.5px';
       ctx.textBaseline = BL ? 'alphabetic' : 'top';
       if (el.reverse) {
         ctx.fillStyle='#111';
