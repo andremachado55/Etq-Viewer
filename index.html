@@ -394,8 +394,9 @@ function computeBounds(label) {
   let maxX=10, maxY=10;
   for (const el of label.elements) {
     if (el.type==='text') {
-      // Arial ~55% da altura por char em média (proporcional)
-      const approxW=(el.text||'').length*(el.fontSizeMM||2.5)*0.55*(el.wMul||1);
+      // Arial ~55% da altura por char (proporcional, ZPL); Courier New mono ~62% (DPL/PPLB)
+      const charFactor = el.xScale != null ? 0.55 : 0.62;
+      const approxW=(el.text||'').length*(el.fontSizeMM||2.5)*charFactor*(el.wMul||1);
       maxX=Math.max(maxX, el.xMM+approxW);
       maxY=Math.max(maxY, el.yMM+(el.fontSizeMM||2.5)+2);
     } else if (el.type==='barcode') {
@@ -427,10 +428,13 @@ function drawLabel(label, canvas, pxPerMM) {
     if (el.type==='text') {
       if (!el.text) continue;
       const hPx=Math.max((el.fontSizeMM||2.5)*pxPerMM, 8);
-      // CG Triumvirate (fonte real ZPL/PPLB) é proporcional, estilo Helvetica/Arial.
-      // Usar Arial é muito mais próximo do resultado real do que Courier New (monospace).
-      // Para DPL usamos também Arial pois as fontes bitmap internas são sans-serif.
-      const fontFace = 'Arial,Helvetica,sans-serif';
+      // ZPL (^A0 = CG Triumvirate) é proporcional, estilo Helvetica/Arial — usamos Arial.
+      // DPL e PPLB usam fontes bitmap internas monoespaçadas e mais "grossas" (estilo
+      // impressora térmica/OCR), bem diferentes do Arial. el.xScale só é definido no
+      // parser ZPL, então usamos isso pra distinguir qual fonte aplicar.
+      const isProportional = el.xScale != null;
+      const fontFace = isProportional ? 'Arial,Helvetica,sans-serif' : '"Consolas","Courier New",monospace';
+      const fontWeight = isProportional ? 'normal' : '700';
       ctx.save();
       ctx.translate(pxL, pxT);
       if (el.rot) ctx.rotate(el.rot*Math.PI/180);
@@ -438,7 +442,8 @@ function drawLabel(label, canvas, pxPerMM) {
       // DPL/PPLB usam el.wMul como multiplicador de largura
       const xScale = el.xScale != null ? el.xScale : (el.wMul || 1);
       if (Math.abs(xScale - 1.0) > 0.01) ctx.scale(xScale, 1);
-      ctx.font=`${hPx}px ${fontFace}`;
+      ctx.font=`${fontWeight} ${hPx}px ${fontFace}`;
+      if (!isProportional) ctx.letterSpacing = '0.5px';
       ctx.textBaseline = BL ? 'alphabetic' : 'top';
       if (el.reverse) {
         ctx.fillStyle='#111';
